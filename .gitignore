@@ -1,0 +1,19 @@
+# Build outputs
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.cache
+
+# Local/temp
+*.log
+Thumbs.db
+Desktop.ini
+
+publish/
+QuickVolume-Portable-*.zip
+QuickVolume-Setup-*.exe
+
+# Personal reference screenshots/notes (not part of the app)
+references/

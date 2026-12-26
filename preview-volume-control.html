@@ -1,0 +1,141 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>QuickVolume preview</title>
+  <style>
+    body { margin:0; min-height:100vh; background:linear-gradient(135deg,#1b68a8,#0a2f57); font-family:Tahoma,Arial,sans-serif; color:#fff; }
+    .hint { position:fixed; left:24px; top:24px; opacity:.85; font-size:13px; }
+    .skins { position:fixed; left:24px; top:56px; display:flex; gap:6px; flex-wrap:wrap; }
+    .skins button { font:12px Tahoma,Arial,sans-serif; padding:5px 9px; border:1px solid rgba(255,255,255,.5); border-radius:4px; background:rgba(255,255,255,.15); color:#fff; cursor:pointer; }
+    .skins button.active { background:#fff; color:#123; font-weight:bold; }
+    .panel {
+      --panel:#f0f0f0; --border:#c8c8c8; --track:#d6d6d6; --highlight:#e7eaea; --tick:#c4c4c4;
+      --thumbTop:#2db2ff; --thumbBottom:#007ad9; --thumbBorder:#0060b0;
+      --text:#333333; --sel:#0060b0; --checkBox:#ffffff; --checkBorder:#333333; --checkMark:#007ad9;
+      --mixer:#0000ff;
+      position:absolute; left:calc(50% - 43.5px); top:calc(50% - 108px);
+      width:87px; height:216px; background:var(--panel); border:1px solid var(--border);
+      border-radius:4px; box-sizing:border-box; box-shadow:0 12px 32px rgba(0,0,0,.35);
+      color:var(--text); user-select:none;
+    }
+    .vtrack { position:absolute; left:40px; top:16px; width:4px; height:90px; background:var(--track); border-left:1px solid var(--highlight); }
+    .vticks { position:absolute; left:0; top:0; width:87px; height:216px; pointer-events:none; }
+    .vtick { position:absolute; width:4px; height:1px; background:var(--tick); }
+    .vthumb { position:absolute; left:36px; width:12px; height:12px; background:linear-gradient(var(--thumbTop),var(--thumbBottom)); border:1px solid var(--thumbBorder); border-radius:1px; box-shadow:inset 0 1px 0 rgba(255,255,255,.55); }
+    .btrack { position:absolute; left:15px; top:131px; width:57px; height:4px; background:var(--track); border-top:1px solid var(--highlight); }
+    .btick { position:absolute; width:1px; height:4px; background:var(--tick); }
+    .bthumb { position:absolute; top:122px; width:12px; height:21px; background:linear-gradient(var(--thumbTop),var(--thumbBottom)); border:1px solid var(--thumbBorder); border-radius:1px; box-shadow:inset 0 1px 0 rgba(255,255,255,.55); }
+    .lcr { position:absolute; left:0; top:153px; width:87px; height:16px; }
+    .lcr span { position:absolute; width:22px; height:16px; text-align:center; line-height:16px; font-size:13px; }
+    .lcr span.on { color:var(--sel); font-weight:bold; }
+    .mute { position:absolute; left:18px; top:178px; width:14px; height:13px; background:var(--checkBox); border:1px solid var(--checkBorder); box-sizing:border-box; }
+    .mutelabel { position:absolute; left:37px; top:177px; height:15px; line-height:15px; font-size:12px; }
+    .mixer { position:absolute; left:14px; top:198px; width:59px; height:17px; text-align:center; line-height:17px; font-family:Arial,sans-serif; font-size:12px; color:var(--mixer); text-decoration:underline; }
+  </style>
+</head>
+<body>
+  <div class="hint">QuickVolume — volume panel preview. Drag the thumbs, click L / C / R, Mute, or Mixer. Use the skin buttons to compare styles.</div>
+  <div class="skins" id="skins"></div>
+  <div class="panel" id="panel">
+    <div class="vtrack"></div>
+    <div class="vticks" id="vticks"></div>
+    <div class="vthumb" id="vthumb"></div>
+
+    <div class="btrack"></div>
+    <div class="vticks" id="bticks"></div>
+    <div class="bthumb" id="bthumb"></div>
+
+    <div class="lcr">
+      <span id="lblL" class="on" style="left:8px;">L</span>
+      <span id="lblC" style="left:32px;">C</span>
+      <span id="lblR" style="left:56px;">R</span>
+    </div>
+
+    <div class="mute" id="mute"></div>
+    <div class="mutelabel">Mute</div>
+    <div class="mixer">Mixer</div>
+  </div>
+  <script>
+    let vol = 74, bal = 0, muted = false;
+    const skins = {
+      'Classic': { '--panel':'#f0f0f0','--border':'#c8c8c8','--track':'#d6d6d6','--highlight':'#e7eaea','--tick':'#c4c4c4','--thumbTop':'#2db2ff','--thumbBottom':'#007ad9','--thumbBorder':'#0060b0','--text':'#333333','--sel':'#0060b0','--checkBox':'#ffffff','--checkBorder':'#333333','--checkMark':'#007ad9','--mixer':'#0000ff' },
+      'Dark': { '--panel':'#2b2b2b','--border':'#1a1a1a','--track':'#444444','--highlight':'#555555','--tick':'#6e6e6e','--thumbTop':'#3aa0ff','--thumbBottom':'#0078d7','--thumbBorder':'#005a9e','--text':'#e6e6e6','--sel':'#66b8ff','--checkBox':'#1e1e1e','--checkBorder':'#999999','--checkMark':'#3aa0ff','--mixer':'#66b8ff' },
+      'Blue': { '--panel':'#e8f3fc','--border':'#8cb7dc','--track':'#c9dff0','--highlight':'#f4faff','--tick':'#9bbfd9','--thumbTop':'#66c2ff','--thumbBottom':'#0a67c2','--thumbBorder':'#07539c','--text':'#1f3a52','--sel':'#07539c','--checkBox':'#ffffff','--checkBorder':'#3c5b78','--checkMark':'#0a67c2','--mixer':'#0054b4' },
+      'Cyan': { '--panel':'#eefafc','--border':'#a9d8e0','--track':'#d2e8ec','--highlight':'#e7f8fa','--tick':'#abd4dc','--thumbTop':'#2de8f5','--thumbBottom':'#00afc4','--thumbBorder':'#008c9e','--text':'#22383d','--sel':'#008c9e','--checkBox':'#ffffff','--checkBorder':'#22383d','--checkMark':'#00afc4','--mixer':'#00a8c0' },
+      'High Contrast': { '--panel':'#000000','--border':'#ffffff','--track':'#333333','--highlight':'#555555','--tick':'#ffffff','--thumbTop':'#ffe600','--thumbBottom':'#ffc000','--thumbBorder':'#ffffff','--text':'#ffffff','--sel':'#ffe600','--checkBox':'#000000','--checkBorder':'#ffffff','--checkMark':'#ffe600','--mixer':'#00ffff' },
+      'Long Light': { '--panel':'#fcfeff','--border':'#b7d7ea','--track':'#e7eef5','--highlight':'#f8fcff','--tick':'#c9d8e6','--thumbTop':'#4bb3f5','--thumbBottom':'#1183dd','--thumbBorder':'#0a6abd','--text':'#3a4e60','--sel':'#0a6abd','--checkBox':'#ffffff','--checkBorder':'#6a8498','--checkMark':'#1183dd','--mixer':'#0a6abd' },
+      'Long Dark': { '--panel':'#2b2b2b','--border':'#1a1a1a','--track':'#444444','--highlight':'#555555','--tick':'#6e6e6e','--thumbTop':'#3aa0ff','--thumbBottom':'#0078d7','--thumbBorder':'#005a9e','--text':'#e6e6e6','--sel':'#66b8ff','--checkBox':'#1e1e1e','--checkBorder':'#999999','--checkMark':'#3aa0ff','--mixer':'#66b8ff' },
+      'Long Blue': { '--panel':'#14243a','--border':'#3b9df5','--track':'#0c1828','--highlight':'#233c58','--tick':'#4d7096','--thumbTop':'#6ec6ff','--thumbBottom':'#1684e8','--thumbBorder':'#0e5fa8','--text':'#e8f4ff','--sel':'#70c8ff','--checkBox':'#0c1828','--checkBorder':'#7fa8cc','--checkMark':'#4db8ff','--mixer':'#66c2ff' },
+      'Long Cyan': { '--panel':'#1e2e30','--border':'#102022','--track':'#2e4548','--highlight':'#3a585c','--tick':'#5f8488','--thumbTop':'#3ae8f5','--thumbBottom':'#00b5c8','--thumbBorder':'#008e9e','--text':'#e2f7fa','--sel':'#66dceb','--checkBox':'#162628','--checkBorder':'#8cbbc0','--checkMark':'#3ae8f5','--mixer':'#66dceb' }
+    };
+    const panelEl = document.getElementById('panel');
+    const skinsEl = document.getElementById('skins');
+    for (const name of Object.keys(skins)) {
+      const btn = document.createElement('button');
+      btn.textContent = name;
+      btn.addEventListener('click', () => {
+        for (const [k, v] of Object.entries(skins[name])) panelEl.style.setProperty(k, v);
+        for (const b of skinsEl.children) b.classList.toggle('active', b === btn);
+      });
+      skinsEl.appendChild(btn);
+    }
+    skinsEl.firstChild.click();
+
+    const vticks = document.getElementById('vticks');
+    const bticks = document.getElementById('bticks');
+    for (let i = 0; i <= 10; i++) {
+      const y = 99 - Math.round(77 * i / 10);
+      for (const x of [26, 54]) {
+        const d = document.createElement('div'); d.className = 'vtick';
+        d.style.left = x + 'px'; d.style.top = y + 'px'; vticks.appendChild(d);
+      }
+    }
+    for (const x of [19, 31, 43, 55, 67]) {
+      for (const y of [117, 145]) {
+        const d = document.createElement('div'); d.className = 'btick';
+        d.style.left = x + 'px'; d.style.top = y + 'px'; bticks.appendChild(d);
+      }
+    }
+    function render() {
+      const vy = 99 - Math.round(77 * vol / 100);
+      const vt = document.getElementById('vthumb');
+      vt.style.top = (vy - 6) + 'px';
+      vt.style.background = 'linear-gradient(#2db2ff,#007ad9)';
+      const bx = 43 + Math.round(24 * bal / 100);
+      document.getElementById('bthumb').style.left = (bx - 6) + 'px';
+      document.getElementById('lblL').className = bal <= -5 ? 'on' : '';
+      document.getElementById('lblC').className = Math.abs(bal) < 5 ? 'on' : '';
+      document.getElementById('lblR').className = bal >= 5 ? 'on' : '';
+      document.getElementById('mute').innerHTML = muted
+        ? '<svg width="12" height="11" viewBox="0 0 12 11"><polyline points="1,6 4,9 11,1" fill="none" stroke="#007ad9" stroke-width="2"/></svg>'
+        : '';
+    }
+    const panel = document.getElementById('panel');
+    let mode = null;
+    panel.addEventListener('mousedown', e => {
+      const r = panel.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      if (y >= 153 && y < 169) { bal = x < 28 ? -100 : x < 52 ? 0 : 100; render(); return; }
+      if (y >= 175 && y < 194) { muted = !muted; render(); return; }
+      if (y >= 198) { alert('Windows Volume Mixer'); return; }
+      if (y >= 114 && y < 152) { mode = 'bal'; setBal(x); return; }
+      if (y >= 14 && y < 108) { mode = 'vol'; setVol(y); }
+    });
+    window.addEventListener('mousemove', e => {
+      if (!mode) return;
+      const r = panel.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      if (mode === 'vol') setVol(y); else setBal(x);
+    });
+    window.addEventListener('mouseup', () => { mode = null; });
+    function setVol(y) { vol = Math.max(0, Math.min(100, Math.round((99 - y) * 100 / 77))); render(); }
+    function setBal(x) {
+      bal = Math.round((x - 43) * 100 / 24);
+      if (Math.abs(bal) < 6) bal = 0;
+      if (bal <= -95) bal = -100;
+      if (bal >= 95) bal = 100;
+      render();
+    }
+    render();
+  </script>
+</body>
+</html>
