@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Reflection;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using QuickVolume.Audio;
@@ -9,13 +10,27 @@ namespace QuickVolume
     internal sealed class TrayAppContext : ApplicationContext
     {
         private readonly NotifyIcon _tray;
+        private readonly ContextMenuStrip _menu;
+        private readonly MenuHeaderItem _menuHeader;
         private readonly System.Windows.Forms.Timer _refreshTimer;
+        private readonly System.Windows.Forms.Timer _wheelTimer;
+        private int _pendingWheelSteps;
         private Icon _appIcon;
         private VolumePopup _popup;
         private SettingsForm _settings;
         private string _lastIconName;
         private int _lastIconVolume = -1;
         private bool _lastIconMuted;
+        private string _lastTrayMode;
+        private string _lastBatteryIcon;
+        private string _lastCombinedIcon;
+        private int? _lastBattery;
+        private string _activeTrayMode = "Volume";
+        private int? _activeBattery;
+        private string _batteryDeviceName;
+        private int? _lastKnownBattery;
+        private DateTime _lastBatterySeen = DateTime.MinValue;
+        private AudioDeviceInfo.DeviceState _device = new AudioDeviceInfo.DeviceState();
         private bool _allowExit;
 
         public TrayAppContext()
@@ -28,31 +43,89 @@ namespace QuickVolume
             _tray.MouseUp += TrayOnMouseUp;
             _tray.MouseDoubleClick += TrayOnDoubleClick;
 
+            _menu = BuildMenu(out _menuHeader);
+            _tray.ContextMenuStrip = _menu;
+            _menu.Opening += delegate { RefreshDeviceInfo(); UpdateTrayText(); };
+
             _refreshTimer = new System.Windows.Forms.Timer();
-            _refreshTimer.Interval = 800;
+            _refreshTimer.Interval = 1000;
             _refreshTimer.Tick += delegate { UpdateTrayText(); };
             _refreshTimer.Start();
 
+            // Apply global wheel steps on the UI thread instead of inside the
+            // low-level hook callback (which has a very short timeout).
+            _wheelTimer = new System.Windows.Forms.Timer();
+            _wheelTimer.Interval = 25;
+            _wheelTimer.Tick += delegate { FlushWheelSteps(); };
+            _wheelTimer.Start();
+
             MouseWheelHook.Start();
             MouseWheelHook.WheelScrolled += OnGlobalWheel;
+            MouseWheelHook.MouseButtonDown += OnGlobalMouseDown;
 
             UpdateTrayText();
         }
 
+        private ContextMenuStrip BuildMenu(out MenuHeaderItem header)
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.ShowImageMargin = false;
+            menu.AutoClose = true;
+
+            header = new MenuHeaderItem();
+            menu.Items.Add(header);
+            menu.Items.Add(new ToolStripSeparator());
+
+            menu.Items.Add(new ToolStripMenuItem("Open Volume Mixer", null, delegate { TryOpenMixer(); }));
+            menu.Items.Add(new ToolStripMenuItem("Sound", null, delegate { TryOpenSound(); }));
+            menu.Items.Add(new ToolStripMenuItem("Volume Control Options", null, delegate { TryOpenVolumeOptions(); }));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Balance: Left (100%)", null, delegate { SetBalanceQuick(-1f); }));
+            menu.Items.Add(new ToolStripMenuItem("Balance: Center", null, delegate { SetBalanceQuick(0f); }));
+            menu.Items.Add(new ToolStripMenuItem("Balance: Right (100%)", null, delegate { SetBalanceQuick(1f); }));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Settings...", null, delegate { ShowSettings(); }));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("About QuickVolume", null, delegate { ShowAbout(); }));
+            menu.Items.Add(new ToolStripMenuItem("Exit (QuickVolume v" + GetVersion() + ")", null, delegate { ExitApp(); }));
+
+            DarkTheme.ApplyToMenu(menu);
+            return menu;
+        }
+
+        private void OnGlobalMouseDown(object sender, GlobalMouseEventArgs e)
+        {
+            // Make sure the tray menu closes when the user clicks on anything else in Windows.
+            if (_menu != null && _menu.Visible && !_menu.Bounds.Contains(e.Point))
+                _menu.Close();
+        }
+
         private void OnGlobalWheel(object sender, MouseWheelEventArgs e)
         {
-            if (_popup != null && !_popup.IsDisposed && _popup.Visible)
-            {
-                AudioEndpoint.StepVolume(e.Delta > 0 ? 0.02f : -0.02f);
-                _popup.SyncFromAudio();
-                UpdateTrayText();
-                return;
-            }
+            bool overPopup = _popup != null && !_popup.IsDisposed && _popup.Visible;
+            if (!overPopup && !IsCursorOverNotifyArea()) return;
 
-            if (IsCursorOverNotifyArea())
+            // Queue only a tiny counter in the hook callback; the UI timer does
+            // the COM work. One wheel notch = one 2% step, capped per tick.
+            _pendingWheelSteps += e.Delta > 0 ? 1 : -1;
+            if (_pendingWheelSteps > 10) _pendingWheelSteps = 10;
+            if (_pendingWheelSteps < -10) _pendingWheelSteps = -10;
+        }
+
+        private void FlushWheelSteps()
+        {
+            int steps = _pendingWheelSteps;
+            if (steps == 0) return;
+            _pendingWheelSteps = 0;
+            try
             {
-                AudioEndpoint.StepVolume(e.Delta > 0 ? 0.02f : -0.02f);
+                AudioEndpoint.StepVolume(steps * 0.02f);
+                if (_popup != null && !_popup.IsDisposed && _popup.Visible) _popup.SyncFromAudio();
                 UpdateTrayText();
+            }
+            catch
+            {
+                // Audio endpoint can be temporarily unavailable.
             }
         }
 
@@ -82,7 +155,8 @@ namespace QuickVolume
             }
             else if (e.Button == MouseButtons.Right)
             {
-                ShowContextMenu();
+                // NotifyIcon shows _tray.ContextMenuStrip automatically;
+                // the Opening handler refreshes the device and battery readout.
             }
             else if (e.Button == MouseButtons.Middle)
             {
@@ -90,6 +164,13 @@ namespace QuickVolume
                 UpdateTrayText();
                 if (_popup != null && !_popup.IsDisposed && _popup.Visible) _popup.SyncFromAudio();
             }
+        }
+
+        private void RefreshDeviceInfo()
+        {
+            try { _device = AudioDeviceInfo.GetCurrent(true) ?? new AudioDeviceInfo.DeviceState(); }
+            catch { _device = new AudioDeviceInfo.DeviceState(); }
+            if (_menuHeader != null) _menuHeader.SetInfo(_device.Name, _device.BatteryPercent);
         }
 
         private void ShowPopup()
@@ -101,66 +182,34 @@ namespace QuickVolume
             }
 
             _popup.SyncFromAudio();
+            _popup.SetBatteryInfo(_activeBattery);
             _popup.ShowNearCursor();
         }
 
-        private void ShowContextMenu()
+        private static string GetVersion()
         {
-            ContextMenuStrip menu = new ContextMenuStrip();
-            menu.ShowImageMargin = false;
-
-            ToolStripMenuItem mixer = new ToolStripMenuItem("Open Volume Mixer", null, delegate { TryOpenMixer(); });
-            ToolStripMenuItem sound = new ToolStripMenuItem("Sound", null, delegate { TryOpenSound(); });
-            ToolStripMenuItem volumeOptions = new ToolStripMenuItem("Volume Control Options", null, delegate { TryOpenVolumeOptions(); });
-
-            ToolStripMenuItem left = new ToolStripMenuItem("Balance: Left (100%)", null, delegate { SetBalanceQuick(-1f); });
-            ToolStripMenuItem center = new ToolStripMenuItem("Balance: Center", null, delegate { SetBalanceQuick(0f); });
-            ToolStripMenuItem right = new ToolStripMenuItem("Balance: Right (100%)", null, delegate { SetBalanceQuick(1f); });
-
-            ToolStripMenuItem startup = new ToolStripMenuItem("Run at startup");
-            startup.Checked = StartupManager.IsEnabled();
-            startup.Click += delegate
-            {
-                bool newValue = !StartupManager.IsEnabled();
-                StartupManager.SetEnabled(newValue);
-                startup.Checked = newValue;
-            };
-
-            ToolStripMenuItem settings = new ToolStripMenuItem("Settings...", null, delegate { ShowSettings(); });
-            ToolStripMenuItem about = new ToolStripMenuItem("About QuickVolume", null, delegate { ShowAbout(); });
-            ToolStripMenuItem exit = new ToolStripMenuItem("Exit", null, delegate { ExitApp(); });
-
-            menu.Items.Add(mixer);
-            menu.Items.Add(sound);
-            menu.Items.Add(volumeOptions);
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(left);
-            menu.Items.Add(center);
-            menu.Items.Add(right);
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(settings);
-            menu.Items.Add(startup);
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(about);
-            menu.Items.Add(exit);
-
-            // Show the menu at cursor. Using the tray icon's built-in context menu is trickier with custom show,
-            // but showing a ContextMenuStrip manually works fine for a simple tray app.
-            menu.Show(Cursor.Position);
+            Version v = Assembly.GetExecutingAssembly().GetName().Version;
+            return v == null ? "2.0.0" : v.ToString(3);
         }
 
         private void ShowSettings()
         {
             if (_settings == null || _settings.IsDisposed)
             {
-                _settings = new SettingsForm(AppSettings.Skin, AppSettings.TrayIcon, ApplySkin, ApplyTrayIcon);
+                _settings = new SettingsForm(AppSettings.Skin, AppSettings.TrayIcon,
+                    AppSettings.TrayIconMode, AppSettings.BatteryIcon, AppSettings.CombinedIcon,
+                    AppSettings.DarkTheme, ApplySkin, ApplyTrayIcon, ApplyTrayIconMode,
+                    ApplyBatteryIcon, ApplyCombinedIcon, ApplyDarkTheme);
+                _settings.UpdateBatteryStatus(_activeBattery.HasValue);
                 _settings.FormClosed += delegate { _settings = null; };
                 _settings.Show();
             }
             else
             {
-                _settings.SelectSkin(AppSettings.Skin);
-                _settings.SelectTrayIcon(AppSettings.TrayIcon);
+                _settings.SyncFromSettings(AppSettings.Skin, AppSettings.TrayIcon,
+                    AppSettings.TrayIconMode, AppSettings.BatteryIcon, AppSettings.CombinedIcon,
+                    AppSettings.DarkTheme);
+                _settings.UpdateBatteryStatus(_activeBattery.HasValue);
                 if (_settings.WindowState == FormWindowState.Minimized)
                     _settings.WindowState = FormWindowState.Normal;
                 _settings.Activate();
@@ -174,16 +223,84 @@ namespace QuickVolume
             UpdateTrayText();
         }
 
-        private void UpdateTrayIcon(int volume, bool mute)
+        private void ApplyTrayIconMode(string mode)
         {
-            string name = AppSettings.TrayIcon;
-            if (name == _lastIconName && volume == _lastIconVolume && mute == _lastIconMuted)
-                return;
+            AppSettings.TrayIconMode = mode;
+            _lastTrayMode = null; // force refresh
+            try { AudioDeviceInfo.GetCurrent(true); }
+            catch { /* keep last known device state */ }
+            UpdateTrayText();
+        }
 
-            Icon next = IconGenerator.CreateTrayIcon(name, volume, mute);
+        private void ApplyBatteryIcon(string name)
+        {
+            AppSettings.BatteryIcon = name;
+            _lastBatteryIcon = null; // force refresh
+            UpdateTrayText();
+        }
+
+        private void ApplyCombinedIcon(string name)
+        {
+            AppSettings.CombinedIcon = name;
+            _lastCombinedIcon = null; // force refresh
+            UpdateTrayText();
+        }
+
+        private void ApplyDarkTheme(bool dark)
+        {
+            AppSettings.DarkTheme = dark;
+            DarkTheme.ApplyToMenu(_menu);
+            if (_settings != null && !_settings.IsDisposed) DarkTheme.ApplyToForm(_settings);
+        }
+
+        private void SetTrayIcon(Icon next)
+        {
             _tray.Icon = next;
             if (_appIcon != null && !object.ReferenceEquals(_appIcon, next)) _appIcon.Dispose();
             _appIcon = next;
+        }
+
+        private void UpdateTrayIcon(int volume, bool mute)
+        {
+            string mode = _activeTrayMode;
+            if (mode == "Battery")
+            {
+                string style = AppSettings.BatteryIcon;
+                int? battery = _activeBattery;
+                if (mode == _lastTrayMode && style == _lastBatteryIcon && battery == _lastBattery)
+                    return;
+
+                SetTrayIcon(IconGenerator.CreateBatteryIcon(style, battery));
+                _lastTrayMode = mode;
+                _lastBatteryIcon = style;
+                _lastBattery = battery;
+                return;
+            }
+
+            if (mode == "Both")
+            {
+                string style = AppSettings.CombinedIcon;
+                int? battery = _activeBattery;
+                if (mode == _lastTrayMode && style == _lastCombinedIcon && battery == _lastBattery &&
+                    volume == _lastIconVolume && mute == _lastIconMuted)
+                    return;
+
+                SetTrayIcon(IconGenerator.CreateCombinedIcon(style, volume, mute, battery));
+                _lastTrayMode = mode;
+                _lastCombinedIcon = style;
+                _lastBattery = battery;
+                _lastIconVolume = volume;
+                _lastIconMuted = mute;
+                return;
+            }
+
+            string name = AppSettings.TrayIcon;
+            if (mode == _lastTrayMode && name == _lastIconName &&
+                volume == _lastIconVolume && mute == _lastIconMuted)
+                return;
+
+            SetTrayIcon(IconGenerator.CreateTrayIcon(name, volume, mute));
+            _lastTrayMode = mode;
             _lastIconName = name;
             _lastIconVolume = volume;
             _lastIconMuted = mute;
@@ -213,14 +330,15 @@ namespace QuickVolume
         private void ShowAbout()
         {
             MessageBox.Show(
-                "QuickVolume 1.0\n\nA simple tray volume control with left/right speaker balance.\n\n" +
+                "QuickVolume " + GetVersion() + "\n\n" +
+                "A simple tray volume control with left/right speaker balance and active device battery readout.\n\n" +
                 "Tips:\n" +
                 "- Left-click the tray icon: open volume/balance panel\n" +
                 "- Middle-click the tray icon: mute/unmute\n" +
                 "- Double-click the tray icon: open Windows Volume Mixer\n" +
                 "- Mouse wheel over the taskbar: change volume\n" +
-                "- Right-click: Volume Mixer, Sound, Volume Control Options,\n" +
-                "  quick Left/Center/Right balance, Settings (Skins), startup and exit",
+                "- Right-click: active device + battery readout, Volume Mixer, Sound,\n" +
+                "  Volume Control Options, quick L/C/R balance, Settings and exit",
                 "About QuickVolume",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -273,12 +391,36 @@ namespace QuickVolume
                 else if (bal >= 0.05f) balText = "R " + ((int)Math.Round(bal * 100)).ToString() + "%";
                 else balText = "Center";
 
-                string text = mute
-                    ? "QuickVolume - Muted (" + vol.ToString() + "%)"
-                    : "QuickVolume - " + vol.ToString() + "% - " + balText;
+                _device = AudioDeviceInfo.GetCurrent() ?? new AudioDeviceInfo.DeviceState();
+                _activeBattery = ResolveBattery();
 
+                // The chosen mode is stored in QuickVolume.ini and never overwritten.
+                // When the headset is disconnected we only display the volume icon;
+                // as soon as a battery device is active again, the chosen mode returns.
+                string preferredMode = AppSettings.TrayIconMode;
+                _activeTrayMode = preferredMode != "Volume" && _activeBattery.HasValue
+                    ? preferredMode : "Volume";
+
+                if (_settings != null && !_settings.IsDisposed)
+                    _settings.UpdateBatteryStatus(_activeBattery.HasValue);
+                if (_popup != null && !_popup.IsDisposed && _popup.Visible)
+                    _popup.SetBatteryInfo(_activeBattery);
+
+                // Two-line hover tooltip (Windows limits NotifyIcon.Text to 63 chars).
+                string line1 = mute ? "QuickVolume - Muted (" + vol + "%)"
+                                    : "QuickVolume - " + vol + "% - " + balText;
+                string line2 = string.IsNullOrEmpty(_device.Name) ? "No active output device" : _device.Name;
+                if (_activeBattery.HasValue)
+                    line2 += " - " + _activeBattery.Value + "%";
+
+                int maxSecond = 63 - line1.Length - 1; // -1 for the newline
+                if (maxSecond > 0 && line2.Length > maxSecond)
+                    line2 = line2.Substring(0, maxSecond);
+
+                string text = line1 + "\n" + line2;
                 if (text.Length > 63) text = text.Substring(0, 63);
                 _tray.Text = text;
+
                 UpdateTrayIcon(vol, mute);
             }
             catch
@@ -287,11 +429,37 @@ namespace QuickVolume
             }
         }
 
+        /// <summary>
+        /// Returns the battery level to draw, or null when no battery device is
+        /// active. A brief 15-second grace period for the same named device avoids
+        /// icon flicker if Windows momentarily omits the battery property.
+        /// </summary>
+        private int? ResolveBattery()
+        {
+            if (_device.BatteryPercent.HasValue)
+            {
+                _batteryDeviceName = _device.Name;
+                _lastKnownBattery = _device.BatteryPercent;
+                _lastBatterySeen = DateTime.UtcNow;
+                return _device.BatteryPercent;
+            }
+
+            if (_batteryDeviceName != null && _lastKnownBattery.HasValue &&
+                string.Equals(_device.Name, _batteryDeviceName, StringComparison.OrdinalIgnoreCase) &&
+                DateTime.UtcNow - _lastBatterySeen < TimeSpan.FromSeconds(15))
+                return _lastKnownBattery;
+
+            _batteryDeviceName = null;
+            _lastKnownBattery = null;
+            return null;
+        }
+
         private void ExitApp()
         {
             if (_allowExit) return;
             _allowExit = true;
             _refreshTimer.Stop();
+            _wheelTimer.Stop();
             MouseWheelHook.Stop();
             _tray.Visible = false;
             _tray.Dispose();

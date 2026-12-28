@@ -96,7 +96,7 @@ namespace QuickVolume
 
     internal static class SkinCatalog
     {
-        public const string DefaultName = "Long Light";
+        public const string DefaultName = "Classic";
 
         // Add more skins here; they appear automatically in Settings -> Skin.
         public static readonly VolumeSkin[] All =

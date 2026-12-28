@@ -1,9 +1,12 @@
-// Original GDI+ generator for QuickVolume's application file icon ("Blue Tile + White Speaker").
-// Build/run with build-icon.bat. No artwork is copied from any reference theme.
+// Original GDI+ generator for QuickVolume's application file icon.
+// Design: dark slate rounded tile + large white speaker with bold sound waves
+// + mint-green battery badge. Build/run with build-icon.bat.
+// No artwork is copied from any reference theme.
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.IO;
 
 internal static class GenerateAppIcon
@@ -20,6 +23,15 @@ internal static class GenerateAppIcon
         Directory.CreateDirectory(Path.GetDirectoryName(output));
         WriteIco(output, Sizes);
         Console.WriteLine("Created " + output);
+
+        // Optional: pass a .png path as the second argument to render a preview sheet.
+        if (args.Length > 1)
+        {
+            string preview = Path.GetFullPath(args[1]);
+            Directory.CreateDirectory(Path.GetDirectoryName(preview));
+            WritePreview(preview);
+            Console.WriteLine("Created " + preview);
+        }
     }
 
     private static void WriteIco(string path, int[] sizes)
@@ -134,8 +146,7 @@ internal static class GenerateAppIcon
             using (Graphics g = Graphics.FromImage(master))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                DrawTileSpeaker(g);
+                DrawQuickVolumeIcon(g);
             }
 
             Bitmap result = new Bitmap(size, size, PixelFormat.Format32bppArgb);
@@ -144,7 +155,7 @@ internal static class GenerateAppIcon
                 using (Graphics g = Graphics.FromImage(result))
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
-                    DrawTileSpeaker(g);
+                    DrawQuickVolumeIcon(g);
                 }
                 return result;
             }
@@ -161,37 +172,124 @@ internal static class GenerateAppIcon
         }
     }
 
-    // Candidate B: rounded blue tile, white speaker, two white sound-wave arcs.
-    private static void DrawTileSpeaker(Graphics g)
+    // Dark slate tile, large white speaker + three bold sound waves (white -> mint),
+    // and a mint-filled battery badge in the bottom-right corner.
+    private static void DrawQuickVolumeIcon(Graphics g)
     {
         g.Clear(Color.Transparent);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
 
+        Color mint = Color.FromArgb(45, 212, 191);
+
+        // Dark slate rounded tile with subtle top-edge highlight (option 1 palette).
         using (GraphicsPath tile = RoundedRect(10, 10, 236, 236, 48))
         using (LinearGradientBrush fill = new LinearGradientBrush(
-            new PointF(20, 10), new PointF(230, 246),
-            Color.FromArgb(255, 55, 165, 255), Color.FromArgb(255, 0, 92, 200)))
+            new PointF(0, 10), new PointF(0, 246),
+            Color.FromArgb(48, 55, 68), Color.FromArgb(26, 31, 40)))
         {
             g.FillPath(fill, tile);
-            using (Pen rim = new Pen(Color.FromArgb(120, 190, 235, 255), 4f))
-                g.DrawPath(rim, tile);
+            using (GraphicsPath inset = RoundedRect(13, 13, 230, 230, 45))
+            using (Pen edge = new Pen(Color.FromArgb(50, 255, 255, 255), 3f))
+                g.DrawPath(edge, inset);
         }
 
-        using (GraphicsPath body = Speaker(44, 62, 102, 132))
+        // Large white speaker on the left.
+        using (GraphicsPath body = Speaker(30, 52, 84, 116))
         using (SolidBrush white = new SolidBrush(Color.White))
             g.FillPath(white, body);
         using (SolidBrush white = new SolidBrush(Color.White))
-            g.FillRectangle(white, 38, 108, 12, 40);
+            RoundedRectFill(g, 23, 92, 12, 36, 3, white);
 
-        using (Pen w1 = new Pen(Color.White, 11f))
-        using (Pen w2 = new Pen(Color.FromArgb(230, 225, 245, 255), 10f))
+        // Three bold radiating waves, like option 3, in white -> mint.
+        float cx = 78f, cy = 110f;
+        float[] radii = { 38f, 62f, 86f };
+        Color[] waveColors =
         {
-            w1.StartCap = LineCap.Round;
-            w1.EndCap = LineCap.Round;
-            w2.StartCap = LineCap.Round;
-            w2.EndCap = LineCap.Round;
-            g.DrawArc(w1, 142, 92, 48, 72, -52, 104);
-            g.DrawArc(w2, 146, 70, 82, 116, -48, 96);
+            Color.White,
+            mint,
+            Color.FromArgb(175, 45, 212, 191)
+        };
+        for (int i = 0; i < radii.Length; i++)
+        {
+            float r = radii[i];
+            using (Pen pen = new Pen(waveColors[i], 13f - i))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                g.DrawArc(pen, cx - r, cy - r, r * 2, r * 2, -48, 96);
+            }
         }
+
+        // Battery badge in the bottom-right corner.
+        float bx = 142f, by = 176f, bw = 76f, bh = 38f;
+        float outline = 5f;
+        using (SolidBrush white = new SolidBrush(Color.White))
+        using (SolidBrush cap = new SolidBrush(Color.White))
+        using (SolidBrush charge = new SolidBrush(mint))
+        {
+            RoundedRectStroke(g, bx, by, bw, bh, 8f, white, outline);
+            RoundedRectFill(g, bx + bw + outline + 1f, by + bh * 0.30f,
+                8f, bh * 0.40f, 3f, cap);
+            RoundedRectFill(g, bx + outline + 4f, by + outline + 4f,
+                (bw - (outline + 4f) * 2) * 0.72f, bh - (outline + 4f) * 2, 4f, charge);
+        }
+    }
+
+    private static void WritePreview(string path)
+    {
+        using (Bitmap sheet = new Bitmap(620, 330, PixelFormat.Format32bppArgb))
+        using (Graphics g = Graphics.FromImage(sheet))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Color.FromArgb(246, 248, 251));
+
+            // Light and dark tile backgrounds behind the big 256px icon.
+            using (SolidBrush light = new SolidBrush(Color.White))
+            using (SolidBrush dark = new SolidBrush(Color.FromArgb(30, 34, 42)))
+            {
+                g.FillRectangle(light, 16, 16, 290, 290);
+                g.FillRectangle(dark, 314, 16, 290, 290);
+            }
+            using (Bitmap big = Render(256))
+            {
+                g.DrawImage(big, 33, 33, 256, 256);
+                g.DrawImage(big, 331, 33, 256, 256);
+            }
+
+            // Small sizes on a typical Explorer/toolbar row.
+            int[] small = { 16, 24, 32, 48, 64 };
+            int x = 20;
+            foreach (int s in small)
+            {
+                using (Bitmap bmp = Render(s))
+                {
+                    g.DrawImage(bmp, x, 300 - s / 2, s, s);
+                }
+                x += s + 26;
+            }
+            using (Font font = new Font("Segoe UI", 8f))
+            using (SolidBrush text = new SolidBrush(Color.FromArgb(90, 96, 106)))
+                g.DrawString("16   24   32   48   64 px", font, text, 250, 298);
+
+            sheet.Save(path, ImageFormat.Png);
+        }
+    }
+
+    private static void RoundedRectFill(Graphics g, float x, float y, float w, float h,
+                                        float r, Brush brush)
+    {
+        using (GraphicsPath p = RoundedRect(x, y, w, h, Math.Min(r, Math.Min(w, h) / 2f)))
+            g.FillPath(brush, p);
+    }
+
+    private static void RoundedRectStroke(Graphics g, float x, float y, float w, float h,
+                                          float r, Brush brush, float thickness)
+    {
+        using (GraphicsPath p = RoundedRect(x + thickness / 2, y + thickness / 2,
+            w - thickness, h - thickness, Math.Min(r, Math.Min(w, h) / 2f)))
+        using (Pen pen = new Pen(brush, thickness))
+            g.DrawPath(pen, p);
     }
 
     private static GraphicsPath Speaker(float x, float y, float w, float h)

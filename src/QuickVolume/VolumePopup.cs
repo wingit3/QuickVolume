@@ -17,15 +17,19 @@ namespace QuickVolume
         private int _volume = 100;
         private int _balance;
         private bool _muted;
+        private int? _batteryPercent;
         private VolumeSkin _skin;
 
-        // Classic layout (compact).
+        // Classic layout: 50px taller so the battery readout and centred
+        // speaker sign fit above the volume slider with the same spacing as
+        // the Long skins.
         private const int ClassicWidth = 87;
-        private const int ClassicHeight = 216;
+        private const int ClassicHeight = 266;
+        private const int ClassicTopOffset = 50;
         private const int ClassicVolumeTickLeft = 26;
         private const int ClassicVolumeTickRight = 57;
-        private const int ClassicVolumeTickTop = 22;    // 100%
-        private const int ClassicVolumeTickBottom = 99; // 0%
+        private const int ClassicVolumeTickTop = 22 + ClassicTopOffset;    // 100%
+        private const int ClassicVolumeTickBottom = 99 + ClassicTopOffset; // 0%
         private const int ClassicVolumeThumbSize = 12;
         private const int ClassicBalanceLeft = 19;
         private const int ClassicBalanceCenter = 43;
@@ -84,7 +88,6 @@ namespace QuickVolume
             MouseDown += PopupMouseDown;
             MouseMove += PopupMouseMove;
             MouseUp += PopupMouseUp;
-            MouseWheel += PopupMouseWheel;
             MouseDoubleClick += delegate
             {
                 EventHandler handler = OpenMixerRequested;
@@ -97,6 +100,14 @@ namespace QuickVolume
         {
             _skin = skin ?? SkinCatalog.All[0];
             ApplyLayoutSize();
+            Invalidate();
+        }
+
+        /// <summary>Shows the active output device's battery level at the top of every skin.</summary>
+        public void SetBatteryInfo(int? batteryPercent)
+        {
+            if (_batteryPercent == batteryPercent) return;
+            _batteryPercent = batteryPercent;
             Invalidate();
         }
 
@@ -161,7 +172,8 @@ namespace QuickVolume
                 g.DrawPath(border, panelPath);
             }
 
-            if (IsTall) DrawSpeakerIcon(g);
+            DrawBatteryHeader(g);
+            DrawSpeakerIcon(g);
 
             DrawVolumeSlider(g);
             DrawBalanceSlider(g);
@@ -170,38 +182,74 @@ namespace QuickVolume
             DrawMixer(g);
         }
 
+        /// <summary>
+        /// Small battery glyph + percentage at the top of the popup. Hidden when
+        /// Windows does not report a battery, so skins stay unchanged on wired PCs.
+        /// </summary>
+        private void DrawBatteryHeader(Graphics g)
+        {
+            if (!_batteryPercent.HasValue) return;
+            int value = Clamp(_batteryPercent.Value, 0, 100);
+            Color color = value <= 20
+                ? Color.FromArgb(240, 75, 75)
+                : (value <= 30 ? Color.FromArgb(230, 160, 35) : _skin.Text);
+
+            using (Font font = new Font("Tahoma", 8.5f, FontStyle.Bold))
+            using (SolidBrush brush = new SolidBrush(color))
+            using (Pen outline = new Pen(color, 1.2f))
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Near;
+                sf.LineAlignment = StringAlignment.Center;
+
+                string text = value + "%";
+                float glyphW = 14f;
+                float textW = g.MeasureString(text, font).Width;
+                float left = (Width - (glyphW + 3f + textW)) / 2f;
+                float top = IsTall ? 3f : 2f;
+
+                g.DrawRectangle(outline, left, top + 2f, 10f, 7f);
+                g.FillRectangle(brush, left + 10f, top + 4f, 2f, 3f);
+                float fillW = 8f * value / 100f;
+                if (fillW > 0.4f) g.FillRectangle(brush, left + 1f, top + 3f, fillW, 5f);
+                g.DrawString(text, font, brush, new RectangleF(left + glyphW + 3f, top, textW + 4f, 12f), sf);
+            }
+        }
+
         private void DrawSpeakerIcon(Graphics g)
         {
-            // Small speaker icon near the top, similar to the reference images.
-            int cx = Width / 2;
-            int cy = 34;
+            // Centred near the top of every skin, between the battery readout
+            // and the volume slider (Classic skins reserve 50px at the top).
+            float cx = Width / 2f;
+            float cy = 34f;
+            float s = 1f;
             Color c = _muted ? Color.FromArgb(150, _skin.Text) : _skin.Text;
 
             using (SolidBrush body = new SolidBrush(c))
             using (Pen pen = new Pen(c, 2f))
             {
-                Point[] cone = {
-                    new Point(cx - 10, cy - 4),
-                    new Point(cx - 3, cy - 4),
-                    new Point(cx + 5, cy - 11),
-                    new Point(cx + 5, cy + 11),
-                    new Point(cx - 3, cy + 4),
-                    new Point(cx - 10, cy + 4)
+                PointF[] cone = {
+                    new PointF(cx - 10 * s, cy - 4 * s),
+                    new PointF(cx - 3 * s, cy - 4 * s),
+                    new PointF(cx + 5 * s, cy - 11 * s),
+                    new PointF(cx + 5 * s, cy + 11 * s),
+                    new PointF(cx - 3 * s, cy + 4 * s),
+                    new PointF(cx - 10 * s, cy + 4 * s)
                 };
                 g.FillPolygon(body, cone);
 
                 if (_muted)
                 {
-                    g.DrawLine(pen, cx + 10, cy - 6, cx + 20, cy + 6);
-                    g.DrawLine(pen, cx + 20, cy - 6, cx + 10, cy + 6);
+                    g.DrawLine(pen, cx + 10 * s, cy - 6 * s, cx + 20 * s, cy + 6 * s);
+                    g.DrawLine(pen, cx + 20 * s, cy - 6 * s, cx + 10 * s, cy + 6 * s);
                 }
                 else
                 {
                     using (GraphicsPath w1 = new GraphicsPath())
                     using (GraphicsPath w2 = new GraphicsPath())
                     {
-                        w1.AddArc(cx + 4, cy - 7, 10, 14, -45, 90);
-                        w2.AddArc(cx + 9, cy - 12, 16, 24, -45, 90);
+                        w1.AddArc(cx + 4 * s, cy - 7 * s, 10 * s, 14 * s, -45, 90);
+                        w2.AddArc(cx + 9 * s, cy - 12 * s, 16 * s, 24 * s, -45, 90);
                         g.DrawPath(pen, w1);
                         g.DrawPath(pen, w2);
                     }
@@ -319,8 +367,8 @@ namespace QuickVolume
 
                     Rectangle textRect = new Rectangle(centers[i] - 11, top, 22, 15);
                     using (SolidBrush textBrush = new SolidBrush(color))
+                    using (StringFormat sf = new StringFormat())
                     {
-                        StringFormat sf = new StringFormat();
                         sf.Alignment = StringAlignment.Center;
                         sf.LineAlignment = StringAlignment.Center;
                         g.DrawString(labels[i], font, textBrush, textRect, sf);
@@ -356,9 +404,9 @@ namespace QuickVolume
 
             using (Font font = new Font("Tahoma", 9f))
             using (SolidBrush text = new SolidBrush(_skin.Text))
+            using (StringFormat sf = new StringFormat())
             {
                 Rectangle label = new Rectangle(box.Right + 5, box.Top - 1, 42, 15);
-                StringFormat sf = new StringFormat();
                 sf.Alignment = StringAlignment.Near;
                 sf.LineAlignment = StringAlignment.Center;
                 g.DrawString("Mute", font, text, label, sf);
@@ -380,8 +428,8 @@ namespace QuickVolume
 
             using (Font font = new Font("Arial", 9f, FontStyle.Underline))
             using (SolidBrush text = new SolidBrush(hover ? _skin.MixerHoverText : _skin.MixerLink))
+            using (StringFormat sf = new StringFormat())
             {
-                StringFormat sf = new StringFormat();
                 sf.Alignment = StringAlignment.Center;
                 sf.LineAlignment = StringAlignment.Center;
                 g.DrawString("Mixer", font, text, r, sf);
@@ -408,7 +456,7 @@ namespace QuickVolume
             {
                 return IsTall
                     ? new Rectangle(42, TallVolumeTickTop - 6, 8, TallVolumeTickBottom - TallVolumeTickTop + 12)
-                    : new Rectangle(40, 16, 4, 90);
+                    : new Rectangle(40, 16 + ClassicTopOffset, 4, 90);
             }
         }
 
@@ -427,20 +475,20 @@ namespace QuickVolume
             {
                 return IsTall
                     ? new Rectangle(16, 230, 60, 4)
-                    : new Rectangle(15, 131, 57, 4);
+                    : new Rectangle(15, 131 + ClassicTopOffset, 57, 4);
             }
         }
 
-        private int BalanceLabelTop { get { return IsTall ? 248 : 153; } }
+        private int BalanceLabelTop { get { return IsTall ? 248 : 153 + ClassicTopOffset; } }
 
         private Rectangle CheckBoxRect
         {
-            get { return IsTall ? new Rectangle(20, 274, 14, 13) : new Rectangle(18, 178, 14, 13); }
+            get { return IsTall ? new Rectangle(20, 274, 14, 13) : new Rectangle(18, 178 + ClassicTopOffset, 14, 13); }
         }
 
         private Rectangle MixerRect
         {
-            get { return IsTall ? new Rectangle(16, 296, 60, 17) : new Rectangle(14, 198, 59, 17); }
+            get { return IsTall ? new Rectangle(16, 296, 60, 17) : new Rectangle(14, 198 + ClassicTopOffset, 59, 17); }
         }
 
         private int VolumeTickY(int volume)
@@ -586,12 +634,6 @@ namespace QuickVolume
             }
         }
 
-        private void PopupMouseWheel(object sender, MouseEventArgs e)
-        {
-            _volume = Clamp(_volume + (e.Delta > 0 ? 2 : -2), 0, 100);
-            ApplyVolume();
-        }
-
         public void ShowNearCursor()
         {
             Rectangle screen = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -604,12 +646,6 @@ namespace QuickVolume
 
             Location = new Point(x, y);
             Show();
-            Activate();
-        }
-
-        protected override void OnShown(EventArgs e)
-        {
-            base.OnShown(e);
             Activate();
         }
     }

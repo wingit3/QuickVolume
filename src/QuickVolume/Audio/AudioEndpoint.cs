@@ -304,6 +304,7 @@ namespace QuickVolume.Audio
             int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
             [System.Runtime.InteropServices.PreserveSig]
             int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+            [System.Runtime.InteropServices.PreserveSig]
             int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
             [System.Runtime.InteropServices.PreserveSig]
             int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);

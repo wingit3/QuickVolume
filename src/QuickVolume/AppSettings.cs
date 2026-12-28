@@ -34,6 +34,42 @@ namespace QuickVolume
             set { Set("TrayIcon", value); Save(); }
         }
 
+        public static bool DarkTheme
+        {
+            get { return string.Equals(Get("DarkTheme", "False"), "True", StringComparison.OrdinalIgnoreCase); }
+            set { Set("DarkTheme", value ? "True" : "False"); Save(); }
+        }
+
+        /// <summary>
+        /// The user's persistent choice: "Volume", "Battery", or "Both".
+        /// Disconnecting a headset never changes this value; disconnect only
+        /// temporarily displays the volume icon until the headset returns.
+        /// </summary>
+        public static string TrayIconMode
+        {
+            get
+            {
+                string mode = Get("TrayIconMode", "Volume");
+                if (string.Equals(mode, "Battery", StringComparison.OrdinalIgnoreCase)) return "Battery";
+                if (string.Equals(mode, "Both", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(mode, "Both at once", StringComparison.OrdinalIgnoreCase)) return "Both";
+                return "Volume";
+            }
+            set { Set("TrayIconMode", value); Save(); }
+        }
+
+        public static string BatteryIcon
+        {
+            get { return Get("BatteryIcon", BatteryIconCatalog.DefaultName); }
+            set { Set("BatteryIcon", value); Save(); }
+        }
+
+        public static string CombinedIcon
+        {
+            get { return Get("CombinedIcon", CombinedIconCatalog.DefaultName); }
+            set { Set("CombinedIcon", value); Save(); }
+        }
+
         public static void Load()
         {
             Values.Clear();
@@ -54,6 +90,11 @@ namespace QuickVolume
             {
                 // Create a default settings file on first run so it is easy to find and edit.
                 Set("Skin", SkinCatalog.DefaultName);
+                Set("TrayIcon", TrayIconCatalog.DefaultName);
+                Set("DarkTheme", "False");
+                Set("TrayIconMode", "Volume");
+                Set("BatteryIcon", BatteryIconCatalog.DefaultName);
+                Set("CombinedIcon", CombinedIconCatalog.DefaultName);
                 Save();
                 return;
             }

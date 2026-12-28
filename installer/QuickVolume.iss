@@ -2,7 +2,7 @@
 ; Build with: build-installer.bat  (run build-portable.bat first)
 
 #define MyAppName "QuickVolume"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "2.0.0"
 #define MyAppExeName "QuickVolume.exe"
 
 [Setup]
@@ -70,7 +70,7 @@ begin
   begin
     // QuickVolume.ini beside the EXE is the active settings file.
     if not FileExists(PointerIni) then
-      SetIniString('QuickVolume', 'Skin', 'Long Light', PointerIni);
+      SetIniString('QuickVolume', 'Skin', 'Classic', PointerIni);
     SetIniString('QuickVolume', 'SettingsLocation', 'ExeFolder', PointerIni);
   end
   else
@@ -80,6 +80,6 @@ begin
     AppDataIni := ExpandConstant('{userappdata}\QuickVolume\QuickVolume.ini');
     ForceDirectories(ExpandConstant('{userappdata}\QuickVolume'));
     if not FileExists(AppDataIni) then
-      SetIniString('QuickVolume', 'Skin', 'Long Light', AppDataIni);
+      SetIniString('QuickVolume', 'Skin', 'Classic', AppDataIni);
   end;
 end;

@@ -79,7 +79,7 @@ namespace QuickVolume
 
     internal static class TrayIconCatalog
     {
-        public const string DefaultName = "Blue Speaker";
+        public const string DefaultName = "White Speaker";
 
         // Add another entry here and it appears automatically in Settings -> Tray icon.
         public static readonly TrayIconInfo[] All =

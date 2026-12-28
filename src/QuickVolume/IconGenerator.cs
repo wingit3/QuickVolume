@@ -13,6 +13,16 @@ namespace QuickVolume
             return CreateTrayIcon(TrayIconCatalog.DefaultName, 100, false);
         }
 
+        public static Icon CreateBatteryIcon(string styleName, int? batteryPercent)
+        {
+            return BatteryIcons.Create(styleName, batteryPercent);
+        }
+
+        public static Icon CreateCombinedIcon(string styleName, int volume, bool muted, int? batteryPercent)
+        {
+            return CombinedIcons.Create(styleName, volume, muted, batteryPercent);
+        }
+
         public static Icon CreateTrayIcon(string iconName, int volume, bool muted)
         {
             return CreateTrayIcon(TrayIconCatalog.Get(iconName), volume, muted);
@@ -299,13 +309,13 @@ namespace QuickVolume
             }
         }
 
-        private static void DrawNumberInRect(Graphics g, string text, Rectangle rect, float size,
+        internal static void DrawNumberInRect(Graphics g, string text, Rectangle rect, float size,
                                              Color fill, Color outline, float outlineWidth)
         {
             using (Font font = new Font("Arial", size, FontStyle.Bold, GraphicsUnit.Pixel))
             using (GraphicsPath path = new GraphicsPath())
+            using (StringFormat sf = new StringFormat())
             {
-                StringFormat sf = new StringFormat();
                 sf.Alignment = StringAlignment.Center;
                 sf.LineAlignment = StringAlignment.Center;
                 path.AddString(text, font.FontFamily, (int)font.Style, font.Size, rect, sf);
@@ -667,51 +677,85 @@ namespace QuickVolume
         private static void DrawCornerDialIcon(Graphics g, int volume, bool muted,
             Color backColor, Color fillStart, Color fillEnd, Color numberColor)
         {
+            DrawCornerDialInto(g, new RectangleF(0, 0, 32, 32), volume, muted,
+                backColor, fillStart, fillEnd, numberColor);
+        }
+
+        /// <summary>
+        /// Draws the Corner Dial into any sub-rectangle of a 32x32 icon, so the
+        /// combined styles can squeeze it beside a battery bar.
+        /// </summary>
+        internal static void DrawCornerDialInto(Graphics g, RectangleF box, int volume, bool muted,
+            Color backColor, Color fillStart, Color fillEnd, Color numberColor, bool drawNumber = true)
+        {
             volume = Math.Max(0, Math.Min(100, volume));
-
-            // Colored triangle in the bottom-right corner.
-            Point[] triangle = { new Point(0, 32), new Point(32, 14), new Point(32, 32) };
-            using (SolidBrush back = new SolidBrush(backColor))
+            GraphicsState saved = g.Save();
+            try
             {
-                g.FillPolygon(back, triangle);
-            }
+                g.TranslateTransform(box.X, box.Y);
+                g.ScaleTransform(box.Width / 32f, box.Height / 32f);
 
-            // Bright fill sweeping from left to right with volume.
-            int fillW = (int)Math.Round(32 * volume / 100f);
-            if (fillW > 0)
-            {
-                using (GraphicsPath clip = new GraphicsPath())
+                // Colored triangle in the bottom-right corner.
+                Point[] triangle = { new Point(0, 32), new Point(32, 14), new Point(32, 32) };
+                using (SolidBrush back = new SolidBrush(backColor))
                 {
-                    clip.AddPolygon(triangle);
-                    g.SetClip(clip);
-                    try
+                    g.FillPolygon(back, triangle);
+                }
+
+                // Bright fill sweeping from left to right with volume.
+                int fillW = (int)Math.Round(32 * volume / 100f);
+                if (fillW > 0)
+                {
+                    using (GraphicsPath clip = new GraphicsPath())
                     {
-                        using (LinearGradientBrush fill = new LinearGradientBrush(
-                            new Point(0, 14), new Point(32, 32), fillStart, fillEnd))
+                        clip.AddPolygon(triangle);
+                        GraphicsState clipState = g.Save();
+                        try
                         {
-                            g.FillRectangle(fill, 0, 0, fillW, 32);
+                            g.SetClip(clip);
+                            using (LinearGradientBrush fill = new LinearGradientBrush(
+                                new Point(0, 14), new Point(32, 32), fillStart, fillEnd))
+                            {
+                                g.FillRectangle(fill, 0, 0, fillW, 32);
+                            }
+                        }
+                        finally
+                        {
+                            g.Restore(clipState);
                         }
                     }
-                    finally
+                }
+
+                if (drawNumber)
+                    DrawCornerDialNumber(g, volume, new RectangleF(0, 0, 32, 21),
+                        numberColor, backColor);
+
+                if (muted)
+                {
+                    using (Pen mutePen = new Pen(Color.FromArgb(229, 61, 33), 3f))
                     {
-                        g.ResetClip();
+                        g.DrawEllipse(mutePen, 2, 20, 10, 10);
+                        g.DrawLine(mutePen, 4.5f, 27.5f, 9.5f, 22.5f);
                     }
                 }
             }
-
-            string text = volume.ToString();
-            float size = text.Length >= 3 ? 14f : 19f;
-            DrawNumberInRect(g, text, new Rectangle(0, 0, 32, 21), size,
-                numberColor, backColor, 2f);
-
-            if (muted)
+            finally
             {
-                using (Pen mutePen = new Pen(Color.FromArgb(229, 61, 33), 3f))
-                {
-                    g.DrawEllipse(mutePen, 2, 20, 10, 10);
-                    g.DrawLine(mutePen, 4.5f, 27.5f, 9.5f, 22.5f);
-                }
+                g.Restore(saved);
             }
+        }
+
+        /// <summary>
+        /// Draws the Corner Dial's volume number at its original full size,
+        /// without the horizontal squeeze used for combined icons.
+        /// </summary>
+        internal static void DrawCornerDialNumber(Graphics g, int volume, RectangleF box,
+            Color numberColor, Color outlineColor)
+        {
+            string text = Math.Max(0, Math.Min(100, volume)).ToString();
+            float size = text.Length >= 3 ? 14f : 19f;
+            DrawNumberInRect(g, text, Rectangle.Round(box), size,
+                numberColor, outlineColor, 2f);
         }
 
         private static void DrawVolumeControl2Icon(Graphics g, int volume, bool muted)
@@ -1185,7 +1229,7 @@ namespace QuickVolume
             }
         }
 
-        private static class Native
+        internal static class Native
         {
             [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
             public static extern bool DestroyIcon(IntPtr hIcon);
